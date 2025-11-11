@@ -31,6 +31,47 @@ const InstituteDashboard = () => {
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('overview');
 
+  // Subject requirements for different course types
+  const courseRequirements = {
+    engineering: {
+      mathematics: 'A*',
+      physicalScience: 'A',
+      english: 'B',
+      minimumSubjects: 5
+    },
+    medicine: {
+      mathematics: 'A',
+      biology: 'A*',
+      physicalScience: 'A',
+      english: 'B',
+      minimumSubjects: 5
+    },
+    business: {
+      mathematics: 'B',
+      english: 'B',
+      accounting: 'B',
+      economics: 'C',
+      minimumSubjects: 4
+    },
+    arts: {
+      english: 'B',
+      sesotho: 'B',
+      minimumSubjects: 3
+    },
+    science: {
+      mathematics: 'B',
+      physicalScience: 'B',
+      biology: 'B',
+      english: 'C',
+      minimumSubjects: 4
+    },
+    default: {
+      mathematics: 'C',
+      english: 'C',
+      minimumSubjects: 3
+    }
+  };
+
   // Helper function to format timestamps
   const formatTimestamp = (timestamp) => {
     if (!timestamp) return 'N/A';
@@ -42,6 +83,83 @@ const InstituteDashboard = () => {
     } catch (error) {
       return 'Invalid Date';
     }
+  };
+
+  // Check if student meets course requirements
+  const checkCourseRequirements = (course, studentGrades) => {
+    if (!studentGrades) return { meetsRequirements: false, errors: { noGrades: 'No qualifications provided' } };
+    
+    const courseType = course?.type?.toLowerCase() || 'default';
+    const requirements = courseRequirements[courseType] || courseRequirements.default;
+    
+    const errors = {};
+    let meetsRequirements = true;
+
+    // Count subjects with valid grades (not empty and not 'Not Taken')
+    const subjectsWithGrades = Object.values(studentGrades).filter(grade => 
+      grade && grade !== 'Not Taken'
+    ).length;
+
+    // Check minimum number of subjects FIRST
+    if (subjectsWithGrades < requirements.minimumSubjects) {
+      errors.minimumSubjects = `Minimum ${requirements.minimumSubjects} subjects with grades required (student has ${subjectsWithGrades})`;
+      meetsRequirements = false;
+      return { meetsRequirements, errors };
+    }
+
+    // Only check individual subject requirements if we have enough subjects
+    Object.keys(requirements).forEach(subject => {
+      if (subject !== 'minimumSubjects') {
+        const requiredGrade = requirements[subject];
+        const studentGrade = studentGrades[subject];
+        
+        if (studentGrade && studentGrade !== 'Not Taken') {
+          // Convert grades to numerical values for comparison
+          const gradeValues = { 'A*': 8, 'A': 7, 'B': 6, 'C': 5, 'D': 4, 'E': 3, 'F': 2 };
+          const studentGradeValue = gradeValues[studentGrade] || 0;
+          const requiredGradeValue = gradeValues[requiredGrade] || 0;
+          
+          if (studentGradeValue < requiredGradeValue) {
+            errors[subject] = `Minimum grade required: ${requiredGrade} (student has ${studentGrade})`;
+            meetsRequirements = false;
+          }
+        } else if (requiredGrade && (!studentGrade || studentGrade === 'Not Taken')) {
+          errors[subject] = `This subject is required (minimum ${requiredGrade})`;
+          meetsRequirements = false;
+        }
+      }
+    });
+
+    return { meetsRequirements, errors };
+  };
+
+  // Get course requirements text
+  const getCourseRequirementsText = (course) => {
+    const courseType = course?.type?.toLowerCase() || 'default';
+    const requirements = courseRequirements[courseType] || courseRequirements.default;
+    
+    const requirementTexts = [];
+    Object.keys(requirements).forEach(key => {
+      if (key !== 'minimumSubjects') {
+        requirementTexts.push(`${key.charAt(0).toUpperCase() + key.slice(1)}: ${requirements[key]}+`);
+      }
+    });
+    requirementTexts.push(`Minimum ${requirements.minimumSubjects} subjects with grades`);
+    
+    return requirementTexts.join(', ');
+  };
+
+  // Get grade color based on performance
+  const getGradeColor = (grade, requiredGrade) => {
+    if (!grade || grade === 'Not Taken') return '#95a5a6';
+    
+    const gradeValues = { 'A*': 8, 'A': 7, 'B': 6, 'C': 5, 'D': 4, 'E': 3, 'F': 2 };
+    const studentGradeValue = gradeValues[grade] || 0;
+    const requiredGradeValue = gradeValues[requiredGrade] || 0;
+    
+    if (studentGradeValue >= requiredGradeValue) return '#228B22';
+    if (studentGradeValue >= requiredGradeValue - 1) return '#FFA500';
+    return '#CD5C5C';
   };
 
   useEffect(() => {
@@ -58,7 +176,23 @@ const InstituteDashboard = () => {
         
         setFaculties(facultiesData);
         setCourses(coursesData);
-        setApplications(applicationsData.filter(app => app.type === 'admission'));
+        
+        // Filter applications for this institution and add requirement checking
+        const filteredApplications = applicationsData
+          .filter(app => app.type === 'admission')
+          .map(app => {
+            const course = coursesData.find(c => c.id === app.courseId);
+            const { meetsRequirements, errors } = checkCourseRequirements(course, app.qualifications);
+            
+            return {
+              ...app,
+              meetsRequirements,
+              requirementErrors: errors,
+              courseDetails: course
+            };
+          });
+        
+        setApplications(filteredApplications);
         setAdmissions(admissionsData);
         
         // Find the institution associated with the current user
@@ -252,6 +386,8 @@ const InstituteDashboard = () => {
     const faculty = prompt('Faculty:');
     const description = prompt('Course Description:');
     const credits = prompt('Credits:');
+    const type = prompt('Course Type (engineering/medicine/business/arts/science):', 'general');
+    
     if (name && code) {
       try {
         const newCourse = await addCourse({ 
@@ -261,6 +397,7 @@ const InstituteDashboard = () => {
           faculty: faculty || 'General',
           description: description || '',
           credits: credits || '0',
+          type: type || 'general',
           institution: institution.name,
           status: 'active',
           createdAt: new Date().toISOString(),
@@ -283,6 +420,7 @@ const InstituteDashboard = () => {
     const faculty = prompt('Faculty:', course.faculty);
     const description = prompt('Course Description:', course.description);
     const credits = prompt('Credits:', course.credits);
+    const type = prompt('Course Type:', course.type);
     const status = prompt('Status (active/inactive):', course.status);
     
     if (name && code) {
@@ -294,11 +432,12 @@ const InstituteDashboard = () => {
           faculty,
           description,
           credits,
+          type,
           status,
           updatedAt: new Date().toISOString()
         });
         setCourses(prev => prev.map(c => 
-          c.id === course.id ? { ...c, name, code, duration, faculty, description, credits, status } : c
+          c.id === course.id ? { ...c, name, code, duration, faculty, description, credits, type, status } : c
         ));
         alert('Course updated successfully!');
       } catch (error) {
@@ -469,19 +608,18 @@ const InstituteDashboard = () => {
       <nav className="dashboard-nav">
         <div className="nav-tabs">
           {[
-            { key: 'overview', label: 'Overview', icon: '', count: null },
-            { key: 'faculties', label: 'Faculties', icon: '', count: faculties.length },
-            { key: 'courses', label: 'Courses', icon: '', count: courses.length },
-            { key: 'admissions', label: 'Admissions', icon: '', count: admissions.length },
-            { key: 'applications', label: 'Applications', icon: '', count: applications.length },
-            { key: 'profile', label: 'Institution Profile', icon: '', count: institution ? 1 : 0 }
+            { key: 'overview', label: 'Overview', count: null },
+            { key: 'faculties', label: 'Faculties', count: faculties.length },
+            { key: 'courses', label: 'Courses', count: courses.length },
+            { key: 'admissions', label: 'Admissions', count: admissions.length },
+            { key: 'applications', label: 'Applications', count: applications.length },
+            { key: 'profile', label: 'Institution Profile', count: institution ? 1 : 0 }
           ].map(tab => (
             <button
               key={tab.key}
               onClick={() => setActiveTab(tab.key)}
               className={`tab-button ${activeTab === tab.key ? 'active' : ''}`}
             >
-              <span className="tab-icon">{tab.icon}</span>
               {tab.label}
               {tab.count !== null && (
                 <span className="tab-count">{tab.count}</span>
@@ -500,14 +638,14 @@ const InstituteDashboard = () => {
               <div className="alert alert-warning">
                 <div className="alert-content">
                   <div>
-                    <h3>🎓 Welcome to Your Institute Dashboard!</h3>
+                    <h3>Welcome to Your Institute Dashboard!</h3>
                     <p>To get started, please set up your institution profile first.</p>
                   </div>
                   <button 
                     onClick={handleCreateInstitutionProfile}
                     className="btn btn-success"
                   >
-                    🏛️ Setup Institution Profile
+                    Setup Institution Profile
                   </button>
                 </div>
               </div>
@@ -516,28 +654,24 @@ const InstituteDashboard = () => {
             {/* Stats Cards */}
             <div className="stats-grid">
               <div className="stat-card primary">
-                <div className="stat-icon">🎓</div>
                 <div className="stat-content">
                   <h3>Faculties</h3>
                   <p className="stat-number">{faculties.length}</p>
                 </div>
               </div>
               <div className="stat-card success">
-                <div className="stat-icon"></div>
                 <div className="stat-content">
                   <h3>Courses</h3>
                   <p className="stat-number">{courses.length}</p>
                 </div>
               </div>
               <div className="stat-card warning">
-                <div className="stat-icon"></div>
                 <div className="stat-content">
                   <h3>Active Admissions</h3>
                   <p className="stat-number">{admissions.filter(a => a.status === 'active').length}</p>
                 </div>
               </div>
               <div className="stat-card info">
-                <div className="stat-icon"></div>
                 <div className="stat-content">
                   <h3>Applications</h3>
                   <p className="stat-number">{applications.length}</p>
@@ -562,6 +696,11 @@ const InstituteDashboard = () => {
                         </span>
                       </div>
                       <p className="item-detail">{app.courseName}</p>
+                      <div className="requirement-status">
+                        <span className={`requirement-badge ${app.meetsRequirements ? 'met' : 'not-met'}`}>
+                          {app.meetsRequirements ? 'Meets Requirements' : 'Does Not Meet Requirements'}
+                        </span>
+                      </div>
                       <small className="item-meta">
                         Applied: {formatTimestamp(app.createdAt)}
                       </small>
@@ -700,7 +839,7 @@ const InstituteDashboard = () => {
                     onClick={() => setActiveTab('profile')}
                     className="btn btn-primary"
                   >
-                    🏛️ Go to Institution Profile
+                    Go to Institution Profile
                   </button>
                 </div>
               </div>
@@ -733,6 +872,14 @@ const InstituteDashboard = () => {
                           <span className="badge badge-info">Duration: {c.duration}</span>
                           <span className="badge badge-info">Faculty: {c.faculty}</span>
                           <span className="badge badge-info">Credits: {c.credits}</span>
+                          <span className="badge badge-info">Type: {c.type || 'general'}</span>
+                        </div>
+                        
+                        <div className="requirements-section">
+                          <strong>Requirements:</strong>
+                          <div className="requirements-text">
+                            {getCourseRequirementsText(c)}
+                          </div>
                         </div>
                         
                         <p className="item-detail">{c.description}</p>
@@ -873,21 +1020,18 @@ const InstituteDashboard = () => {
             {/* Application Statistics */}
             <div className="stats-grid">
               <div className="stat-card warning">
-                <div className="stat-icon"></div>
                 <div className="stat-content">
                   <h4>Pending</h4>
                   <p className="stat-number">{pendingApplications.length}</p>
                 </div>
               </div>
               <div className="stat-card success">
-                <div className="stat-icon"></div>
                 <div className="stat-content">
                   <h4>Accepted</h4>
                   <p className="stat-number">{acceptedApplications.length}</p>
                 </div>
               </div>
               <div className="stat-card danger">
-                <div className="stat-icon"></div>
                 <div className="stat-content">
                   <h4>Rejected</h4>
                   <p className="stat-number">{rejectedApplications.length}</p>
@@ -907,29 +1051,95 @@ const InstituteDashboard = () => {
                   <div className="application-section">
                     <h3>Pending Applications ({pendingApplications.length})</h3>
                     <div className="data-grid">
-                      {pendingApplications.map(app => (
-                        <div key={app.id} className="data-item pending">
-                          <h4>{app.studentName || 'Unknown Student'}</h4>
-                          <p><strong>Course:</strong> {app.courseName}</p>
-                          <p><strong>Email:</strong> {app.studentEmail}</p>
-                          <small>Applied: {formatTimestamp(app.createdAt)}</small>
-                          
-                          <div className="action-buttons">
-                            <button 
-                              onClick={() => handleApplicationDecision(app.id, 'accepted')}
-                              className="btn btn-success"
-                            >
-                               Accept
-                            </button>
-                            <button 
-                              onClick={() => handleApplicationDecision(app.id, 'rejected')}
-                              className="btn btn-danger"
-                            >
-                               Reject
-                            </button>
+                      {pendingApplications.map(app => {
+                        const course = courses.find(c => c.id === app.courseId);
+                        const requirements = courseRequirements[course?.type?.toLowerCase()] || courseRequirements.default;
+                        
+                        return (
+                          <div key={app.id} className="data-item pending">
+                            <div className="application-header">
+                              <h4>{app.studentName || 'Unknown Student'}</h4>
+                              <div className="requirement-status">
+                                <span className={`requirement-badge ${app.meetsRequirements ? 'met' : 'not-met'}`}>
+                                  {app.meetsRequirements ? 'Meets Requirements' : 'Does Not Meet Requirements'}
+                                </span>
+                              </div>
+                            </div>
+                            
+                            <div className="application-details">
+                              <p><strong>Course:</strong> {app.courseName}</p>
+                              <p><strong>Email:</strong> {app.studentEmail}</p>
+                              <p><strong>Course Type:</strong> {course?.type || 'General'}</p>
+                            </div>
+
+                            {/* Qualifications Display */}
+                            {app.qualifications && (
+                              <div className="qualifications-section">
+                                <h5>Student Qualifications:</h5>
+                                <div className="qualifications-grid">
+                                  {Object.entries(app.qualifications)
+                                    .filter(([_, grade]) => grade && grade !== 'Not Taken')
+                                    .map(([subject, grade]) => {
+                                      const requiredGrade = requirements[subject];
+                                      const gradeColor = getGradeColor(grade, requiredGrade);
+                                      
+                                      return (
+                                        <div key={subject} className="qualification-item">
+                                          <span className="subject-name">
+                                            {subject.charAt(0).toUpperCase() + subject.slice(1)}:
+                                          </span>
+                                          <span 
+                                            className="grade-badge"
+                                            style={{ backgroundColor: gradeColor }}
+                                          >
+                                            {grade}
+                                          </span>
+                                          {requiredGrade && (
+                                            <span className="required-grade">
+                                              (Required: {requiredGrade}+)
+                                            </span>
+                                          )}
+                                        </div>
+                                      );
+                                    })}
+                                </div>
+                              </div>
+                            )}
+
+                            {/* Requirement Errors */}
+                            {!app.meetsRequirements && app.requirementErrors && (
+                              <div className="errors-section">
+                                <h5>Requirements Not Met:</h5>
+                                <ul className="error-list">
+                                  {Object.values(app.requirementErrors).map((error, index) => (
+                                    <li key={index} className="error-item">{error}</li>
+                                  ))}
+                                </ul>
+                              </div>
+                            )}
+
+                            <div className="application-footer">
+                              <small>Applied: {formatTimestamp(app.createdAt)}</small>
+                              
+                              <div className="action-buttons">
+                                <button 
+                                  onClick={() => handleApplicationDecision(app.id, 'accepted')}
+                                  className="btn btn-success"
+                                  disabled={!app.meetsRequirements}
+                                >
+                                   Accept
+                                </button>
+                                <button 
+                                  onClick={() => handleApplicationDecision(app.id, 'rejected')}
+                                  className="btn btn-danger"
+                                >
+                                   Reject
+                                </button>
+                              </div>
+                            </div>
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   </div>
                 )}
@@ -944,6 +1154,11 @@ const InstituteDashboard = () => {
                           <h4>{app.studentName || 'Unknown Student'}</h4>
                           <p><strong>Course:</strong> {app.courseName}</p>
                           <p><strong>Email:</strong> {app.studentEmail}</p>
+                          <div className="requirement-status">
+                            <span className={`requirement-badge ${app.meetsRequirements ? 'met' : 'not-met'}`}>
+                              {app.meetsRequirements ? 'Met Requirements' : 'Accepted Despite Requirements'}
+                            </span>
+                          </div>
                           <small>Applied: {formatTimestamp(app.createdAt)}</small>
                           <div className="status-badge accepted"> Accepted</div>
                         </div>
@@ -962,6 +1177,11 @@ const InstituteDashboard = () => {
                           <h4>{app.studentName || 'Unknown Student'}</h4>
                           <p><strong>Course:</strong> {app.courseName}</p>
                           <p><strong>Email:</strong> {app.studentEmail}</p>
+                          <div className="requirement-status">
+                            <span className={`requirement-badge ${app.meetsRequirements ? 'met' : 'not-met'}`}>
+                              {app.meetsRequirements ? 'Met Requirements' : 'Did Not Meet Requirements'}
+                            </span>
+                          </div>
                           <small>Applied: {formatTimestamp(app.createdAt)}</small>
                           <div className="status-badge rejected"> Rejected</div>
                         </div>
@@ -1037,7 +1257,6 @@ const InstituteDashboard = () => {
               </div>
             ) : (
               <div className="setup-profile">
-                <div className="setup-icon"></div>
                 <h3>Create Your Institution Profile</h3>
                 <p>
                   To start using the Institute Dashboard, please create your institution profile first.
@@ -1045,22 +1264,18 @@ const InstituteDashboard = () => {
                 
                 <div className="features-grid">
                   <div className="feature-card">
-                    <div className="feature-icon"></div>
                     <strong>Manage Faculties</strong>
                     <p>Create and organize academic departments</p>
                   </div>
                   <div className="feature-card">
-                    <div className="feature-icon"></div>
                     <strong>Manage Courses</strong>
                     <p>Add and update academic programs</p>
                   </div>
                   <div className="feature-card">
-                    <div className="feature-icon"></div>
                     <strong>Publish Admissions</strong>
                     <p>Launch admission cycles and manage applications</p>
                   </div>
                   <div className="feature-card">
-                    <div className="feature-icon"></div>
                     <strong>Track Performance</strong>
                     <p>Monitor applications and institutional metrics</p>
                   </div>
@@ -1197,10 +1412,6 @@ const InstituteDashboard = () => {
           box-shadow: 0 4px 15px rgba(34, 139, 34, 0.4);
         }
 
-        .tab-icon {
-          font-size: 1.1rem;
-        }
-
         .tab-count {
           background: rgba(255, 255, 255, 0.3);
           padding: 0.25rem 0.5rem;
@@ -1313,12 +1524,6 @@ const InstituteDashboard = () => {
           border-color: #B22222;
         }
 
-        .stat-icon {
-          font-size: 2.5rem;
-          margin-right: 1rem;
-          opacity: 0.9;
-        }
-
         .stat-content h3, .stat-content h4 {
           margin: 0 0 0.5rem 0;
           font-size: 0.9rem;
@@ -1340,7 +1545,7 @@ const InstituteDashboard = () => {
 
         .data-grid {
           display: grid;
-          grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+          grid-template-columns: repeat(auto-fill, minmax(350px, 1fr));
           gap: 1.5rem;
           margin-top: 1.5rem;
         }
@@ -1381,6 +1586,15 @@ const InstituteDashboard = () => {
           margin-bottom: 1rem;
         }
 
+        .application-header {
+          display: flex;
+          justify-content: space-between;
+          align-items: flex-start;
+          margin-bottom: 1rem;
+          flex-wrap: wrap;
+          gap: 0.5rem;
+        }
+
         .item-header h4 {
           margin: 0;
           color: #2c3e50;
@@ -1408,6 +1622,17 @@ const InstituteDashboard = () => {
           margin-top: 1rem;
           padding-top: 1rem;
           border-top: 1px solid #dee2e6;
+        }
+
+        .application-footer {
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          margin-top: 1rem;
+          padding-top: 1rem;
+          border-top: 1px solid #dee2e6;
+          flex-wrap: wrap;
+          gap: 1rem;
         }
 
         .item-badges {
@@ -1451,6 +1676,23 @@ const InstituteDashboard = () => {
         }
 
         .status-badge.rejected {
+          background: #CD5C5C;
+          color: white;
+        }
+
+        .requirement-badge {
+          padding: 0.25rem 0.75rem;
+          border-radius: 20px;
+          font-size: 0.8rem;
+          font-weight: 600;
+        }
+
+        .requirement-badge.met {
+          background: #228B22;
+          color: white;
+        }
+
+        .requirement-badge.not-met {
           background: #CD5C5C;
           color: white;
         }
@@ -1511,6 +1753,17 @@ const InstituteDashboard = () => {
         .btn:hover {
           transform: translateY(-2px);
           box-shadow: 0 6px 20px rgba(0, 0, 0, 0.15);
+        }
+
+        .btn:disabled {
+          opacity: 0.6;
+          cursor: not-allowed;
+          transform: none;
+        }
+
+        .btn:disabled:hover {
+          transform: none;
+          box-shadow: 0 4px 15px rgba(0, 0, 0, 0.1);
         }
 
         .btn-primary {
@@ -1588,8 +1841,97 @@ const InstituteDashboard = () => {
           font-size: 1.3rem;
         }
 
+        .application-details {
+          margin-bottom: 1rem;
+        }
+
+        .application-details p {
+          margin: 0.25rem 0;
+        }
+
+        .qualifications-section {
+          margin: 1rem 0;
+          padding: 1rem;
+          background: white;
+          border-radius: 10px;
+          border: 1px solid #dee2e6;
+        }
+
+        .qualifications-section h5 {
+          margin: 0 0 0.75rem 0;
+          color: #2c3e50;
+          font-size: 1rem;
+        }
+
+        .qualifications-grid {
+          display: grid;
+          grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+          gap: 0.5rem;
+        }
+
+        .qualification-item {
+          display: flex;
+          align-items: center;
+          gap: 0.5rem;
+          padding: 0.5rem;
+          background: #f8f9fa;
+          border-radius: 8px;
+        }
+
+        .subject-name {
+          font-weight: 600;
+          color: #2c3e50;
+          min-width: 100px;
+        }
+
+        .grade-badge {
+          padding: 0.25rem 0.5rem;
+          border-radius: 12px;
+          color: white;
+          font-weight: 600;
+          font-size: 0.8rem;
+          min-width: 30px;
+          text-align: center;
+        }
+
+        .required-grade {
+          font-size: 0.8rem;
+          color: #7f8c8d;
+        }
+
+        .errors-section {
+          margin: 1rem 0;
+          padding: 1rem;
+          background: #FADBD8;
+          border-radius: 10px;
+          border: 1px solid #F5B7B1;
+        }
+
+        .errors-section h5 {
+          margin: 0 0 0.5rem 0;
+          color: #78281F;
+        }
+
+        .error-list {
+          margin: 0;
+          padding-left: 1.5rem;
+        }
+
+        .error-item {
+          color: #78281F;
+          font-size: 0.9rem;
+          margin-bottom: 0.25rem;
+        }
+
         .requirements-section {
           margin-bottom: 1rem;
+        }
+
+        .requirements-text {
+          color: #5a6c7d;
+          font-size: 0.9rem;
+          margin-top: 0.5rem;
+          line-height: 1.4;
         }
 
         .requirements-list {
@@ -1597,6 +1939,10 @@ const InstituteDashboard = () => {
           gap: 0.5rem;
           margin-top: 0.5rem;
           flex-wrap: wrap;
+        }
+
+        .requirement-status {
+          margin: 0.5rem 0;
         }
 
         .profile-info {
@@ -1644,11 +1990,6 @@ const InstituteDashboard = () => {
           padding: 3rem 2rem;
         }
 
-        .setup-icon {
-          font-size: 4rem;
-          margin-bottom: 1rem;
-        }
-
         .setup-profile h3 {
           margin: 0 0 1rem 0;
           color: #2c3e50;
@@ -1680,11 +2021,6 @@ const InstituteDashboard = () => {
           transform: translateY(-5px);
         }
 
-        .feature-icon {
-          font-size: 2rem;
-          margin-bottom: 1rem;
-        }
-
         .feature-card strong {
           display: block;
           margin-bottom: 0.5rem;
@@ -1710,6 +2046,10 @@ const InstituteDashboard = () => {
             grid-template-columns: repeat(2, 1fr);
           }
 
+          .data-grid {
+            grid-template-columns: 1fr;
+          }
+
           .nav-tabs {
             flex-wrap: wrap;
           }
@@ -1730,7 +2070,7 @@ const InstituteDashboard = () => {
             flex-direction: column;
           }
 
-          .item-footer {
+          .item-footer, .application-footer {
             flex-direction: column;
             gap: 1rem;
             align-items: stretch;
@@ -1738,6 +2078,15 @@ const InstituteDashboard = () => {
 
           .features-grid {
             grid-template-columns: 1fr;
+          }
+
+          .qualifications-grid {
+            grid-template-columns: 1fr;
+          }
+
+          .application-header {
+            flex-direction: column;
+            align-items: flex-start;
           }
         }
       `}</style>

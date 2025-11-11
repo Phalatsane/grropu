@@ -35,6 +35,66 @@ const StudentDashboard = () => {
   const [admissions, setAdmissions] = useState([]);
   const [allApplications, setAllApplications] = useState([]);
 
+  // New state for qualification form
+  const [showQualificationForm, setShowQualificationForm] = useState(false);
+  const [selectedInstitution, setSelectedInstitution] = useState(null);
+  const [selectedCourse, setSelectedCourse] = useState(null);
+  const [qualifications, setQualifications] = useState({
+    mathematics: '',
+    sesotho: '',
+    english: '',
+    physicalScience: '',
+    geography: '',
+    biology: '',
+    accounting: '',
+    economics: ''
+  });
+  const [qualificationErrors, setQualificationErrors] = useState({});
+
+  // Grade options
+  const gradeOptions = ['A*', 'A', 'B', 'C', 'D', 'E', 'F', 'Not Taken'];
+
+  // Subject requirements for different course types
+  const courseRequirements = {
+    engineering: {
+      mathematics: 'A*',
+      physicalScience: 'A',
+      english: 'B',
+      minimumSubjects: 5
+    },
+    medicine: {
+      mathematics: 'A',
+      biology: 'A*',
+      physicalScience: 'A',
+      english: 'B',
+      minimumSubjects: 5
+    },
+    business: {
+      mathematics: 'B',
+      english: 'B',
+      accounting: 'B',
+      economics: 'C',
+      minimumSubjects: 4
+    },
+    arts: {
+      english: 'B',
+      sesotho: 'B',
+      minimumSubjects: 3
+    },
+    science: {
+      mathematics: 'B',
+      physicalScience: 'B',
+      biology: 'B',
+      english: 'C',
+      minimumSubjects: 4
+    },
+    default: {
+      mathematics: 'C',
+      english: 'C',
+      minimumSubjects: 3
+    }
+  };
+
   // Safe render function to handle all types of values safely
   const safeRender = (value) => {
     if (value === null || value === undefined) {
@@ -84,7 +144,6 @@ const StudentDashboard = () => {
     fetchData();
   }, [user]);
 
-  // Replace the existing fetchData function with this:
   const fetchData = async () => {
     try {
       setLoading(true);
@@ -136,41 +195,175 @@ const StudentDashboard = () => {
     }
   };
 
-  // Replace the existing handleCourseApplication function with this:
-  const handleCourseApplication = async () => {
-    const selectedCount = Object.keys(applications).length;
-    if (selectedCount === 0) {
-      alert('Please select at least one course to apply for.');
+  // FIXED: Check if student meets course requirements
+  const checkCourseRequirements = (course, studentGrades) => {
+    const courseType = course?.type?.toLowerCase() || 'default';
+    const requirements = courseRequirements[courseType] || courseRequirements.default;
+    
+    const errors = {};
+    let meetsRequirements = true;
+
+    // Count subjects with valid grades (not empty and not 'Not Taken')
+    const subjectsWithGrades = Object.values(studentGrades).filter(grade => 
+      grade && grade !== 'Not Taken'
+    ).length;
+
+    // Check minimum number of subjects FIRST
+    if (subjectsWithGrades < requirements.minimumSubjects) {
+      errors.minimumSubjects = `Minimum ${requirements.minimumSubjects} subjects with grades required (you have ${subjectsWithGrades})`;
+      meetsRequirements = false;
+      return { meetsRequirements, errors };
+    }
+
+    // Only check individual subject requirements if we have enough subjects
+    Object.keys(requirements).forEach(subject => {
+      if (subject !== 'minimumSubjects') {
+        const requiredGrade = requirements[subject];
+        const studentGrade = studentGrades[subject];
+        
+        if (studentGrade && studentGrade !== 'Not Taken') {
+          // Convert grades to numerical values for comparison
+          const gradeValues = { 'A*': 8, 'A': 7, 'B': 6, 'C': 5, 'D': 4, 'E': 3, 'F': 2 };
+          const studentGradeValue = gradeValues[studentGrade] || 0;
+          const requiredGradeValue = gradeValues[requiredGrade] || 0;
+          
+          if (studentGradeValue < requiredGradeValue) {
+            errors[subject] = `Minimum grade required: ${requiredGrade} (you have ${studentGrade})`;
+            meetsRequirements = false;
+          }
+        } else if (requiredGrade && (!studentGrade || studentGrade === 'Not Taken')) {
+          errors[subject] = `This subject is required (minimum ${requiredGrade})`;
+          meetsRequirements = false;
+        }
+      }
+    });
+
+    return { meetsRequirements, errors };
+  };
+
+  // Open qualification form
+  const openQualificationForm = (institutionId, courseId) => {
+    const institution = institutions.find(inst => inst.id === institutionId);
+    const course = courses.find(c => c.id === courseId);
+    
+    if (!institution || !course) {
+      alert('Invalid institution or course selection');
       return;
     }
-    if (selectedCount > 2) {
-      alert('You can only apply to a maximum of 2 courses.');
+
+    setSelectedInstitution(institution);
+    setSelectedCourse(course);
+    setShowQualificationForm(true);
+    setQualifications({
+      mathematics: '',
+      sesotho: '',
+      english: '',
+      physicalScience: '',
+      geography: '',
+      biology: '',
+      accounting: '',
+      economics: ''
+    });
+    setQualificationErrors({});
+  };
+
+  // Close qualification form
+  const closeQualificationForm = () => {
+    setShowQualificationForm(false);
+    setSelectedInstitution(null);
+    setSelectedCourse(null);
+    setQualifications({
+      mathematics: '',
+      sesotho: '',
+      english: '',
+      physicalScience: '',
+      geography: '',
+      biology: '',
+      accounting: '',
+      economics: ''
+    });
+    setQualificationErrors({});
+  };
+
+  // Handle qualification input change
+  const handleQualificationChange = (subject, value) => {
+    setQualifications(prev => ({
+      ...prev,
+      [subject]: value
+    }));
+    
+    // Clear error for this subject when user makes a selection
+    if (qualificationErrors[subject]) {
+      setQualificationErrors(prev => ({
+        ...prev,
+        [subject]: ''
+      }));
+    }
+    
+    // Clear minimum subjects error when user adds more grades
+    if (qualificationErrors.minimumSubjects) {
+      const subjectsWithGrades = Object.values({...qualifications, [subject]: value})
+        .filter(grade => grade && grade !== 'Not Taken').length;
+      const requirements = courseRequirements[selectedCourse?.type?.toLowerCase()] || courseRequirements.default;
+      
+      if (subjectsWithGrades >= requirements.minimumSubjects) {
+        setQualificationErrors(prev => ({
+          ...prev,
+          minimumSubjects: ''
+        }));
+      }
+    }
+  };
+
+  // Submit course application with qualifications
+  const submitCourseApplicationWithQualifications = async () => {
+    // Validate that at least some grades are entered
+    const enteredGrades = Object.values(qualifications).filter(grade => 
+      grade && grade !== 'Not Taken'
+    );
+    
+    if (enteredGrades.length === 0) {
+      alert('Please enter at least one subject grade');
+      return;
+    }
+
+    // Check course requirements
+    const { meetsRequirements, errors } = checkCourseRequirements(selectedCourse, qualifications);
+    setQualificationErrors(errors);
+
+    if (!meetsRequirements) {
+      // Show specific error messages
+      const errorMessages = Object.values(errors);
+      if (errorMessages.length > 0) {
+        alert(`Application requirements not met:\n\n• ${errorMessages.join('\n• ')}`);
+      } else {
+        alert('You do not meet the minimum requirements for this course. Please check the requirements and your grades.');
+      }
       return;
     }
 
     try {
-      for (const [institutionId, courseId] of Object.entries(applications)) {
-        const institution = institutions.find(inst => inst.id === institutionId);
-        const course = courses.find(c => c.id === courseId);
-        
-        const applicationData = {
-          studentId: user.uid,
-          studentName: user.name || user.displayName || user.email,
-          studentEmail: user.email,
-          institutionId,
-          institutionName: institution?.name,
-          courseId,
-          courseName: course?.name,
-          type: 'admission',
-          status: 'pending',
-          appliedAt: new Date().toISOString(),
-          createdAt: new Date().toISOString()
-        };
+      // FIXED: Ensure all fields have valid values
+      const applicationData = {
+        studentId: user.uid,
+        studentName: user.name || user.displayName || user.email || 'Unknown Student',
+        studentEmail: user.email || 'unknown@email.com',
+        institutionId: selectedInstitution?.id || '',
+        institutionName: selectedInstitution?.name || 'Unknown Institution',
+        courseId: selectedCourse?.id || '',
+        courseName: selectedCourse?.name || 'Unknown Course',
+        courseType: selectedCourse?.type || 'default', // FIXED: Ensure courseType is never undefined
+        type: 'admission',
+        status: 'pending',
+        qualifications: qualifications,
+        appliedAt: new Date().toISOString(),
+        createdAt: new Date().toISOString(),
+        meetsRequirements: meetsRequirements
+      };
 
-        await submitApplication(applicationData);
-      }
+      await submitApplication(applicationData);
 
-      // Refresh applications with safe processing
+      // Refresh applications
       const updatedApplications = await getUserApplications(user.uid);
       const safeApplications = updatedApplications.map(app => ({
         ...app,
@@ -189,27 +382,44 @@ const StudentDashboard = () => {
       setMyApplications(safeApplications);
       setAllApplications(safeApplications);
 
-      alert('Applications submitted successfully!');
-      setApplications({});
+      alert('Application submitted successfully!');
+      closeQualificationForm();
       setActiveTab('myApplications');
     } catch (error) {
-      console.error('Error submitting applications:', error);
-      alert(`Failed to submit applications: ${error.message}`);
+      console.error('Error submitting application:', error);
+      alert(`Failed to submit application: ${error.message}`);
     }
   };
 
-  // Replace the existing handleJobApplication function with this:
+  // Get course requirements text
+  const getCourseRequirementsText = (course) => {
+    const courseType = course?.type?.toLowerCase() || 'default';
+    const requirements = courseRequirements[courseType] || courseRequirements.default;
+    
+    const requirementTexts = [];
+    Object.keys(requirements).forEach(key => {
+      if (key !== 'minimumSubjects') {
+        requirementTexts.push(`${key.charAt(0).toUpperCase() + key.slice(1)}: ${requirements[key]}+`);
+      }
+    });
+    requirementTexts.push(`Minimum ${requirements.minimumSubjects} subjects with grades`);
+    
+    return requirementTexts.join(', ');
+  };
+
+  // Handle job application
   const handleJobApplication = async (jobId) => {
     const job = jobPostings.find(j => j.id === jobId);
     
     try {
+      // FIXED: Ensure all fields have valid values
       const applicationData = {
         studentId: user.uid,
-        studentName: user.name || user.displayName || user.email,
-        studentEmail: user.email,
-        jobId,
-        jobTitle: job.title,
-        company: job.company,
+        studentName: user.name || user.displayName || user.email || 'Unknown Student',
+        studentEmail: user.email || 'unknown@email.com',
+        jobId: jobId || '',
+        jobTitle: job?.title || 'Unknown Job',
+        company: job?.company || 'Unknown Company',
         type: 'job',
         status: 'pending',
         appliedAt: new Date().toISOString(),
@@ -245,16 +455,6 @@ const StudentDashboard = () => {
     }
   };
 
-  const handleSelectCourse = (institutionId, courseId) => {
-    if (courseId) {
-      setApplications(prev => ({ ...prev, [institutionId]: courseId }));
-    } else {
-      const newApps = { ...applications };
-      delete newApps[institutionId];
-      setApplications(newApps);
-    }
-  };
-
   const handleDocumentUpload = () => {
     const docName = prompt('Enter document name:');
     const docType = prompt('Enter document type (Transcript/Certificate/Other):');
@@ -287,7 +487,7 @@ const StudentDashboard = () => {
     }
   };
 
-  // Replace the existing handleWithdrawApplication function with this:
+  // Handle withdraw application
   const handleWithdrawApplication = async (applicationId) => {
     if (window.confirm('Are you sure you want to withdraw this application?')) {
       try {
@@ -339,6 +539,74 @@ const StudentDashboard = () => {
 
   return (
     <div className="student-dashboard">
+      {/* Qualification Form Modal */}
+      {showQualificationForm && (
+        <div className="modal-overlay">
+          <div className="modal-content">
+            <div className="modal-header">
+              <h2>Enter Your Qualifications</h2>
+              <button onClick={closeQualificationForm} className="close-button">×</button>
+            </div>
+            
+            <div className="modal-body">
+              <div className="course-info">
+                <h3>{safeRender(selectedCourse?.name)}</h3>
+                <p><strong>Institution:</strong> {safeRender(selectedInstitution?.name)}</p>
+                <p><strong>Requirements:</strong> {getCourseRequirementsText(selectedCourse)}</p>
+              </div>
+
+              <div className="qualifications-form">
+                <h4>Enter Your Grades</h4>
+                <div className="subjects-grid">
+                  {[
+                    { key: 'mathematics', label: 'Mathematics' },
+                    { key: 'sesotho', label: 'Sesotho' },
+                    { key: 'english', label: 'English' },
+                    { key: 'physicalScience', label: 'Physical Science' },
+                    { key: 'geography', label: 'Geography' },
+                    { key: 'biology', label: 'Biology' },
+                    { key: 'accounting', label: 'Accounting' },
+                    { key: 'economics', label: 'Economics' }
+                  ].map(subject => (
+                    <div key={subject.key} className="form-group">
+                      <label className="form-label">{subject.label}</label>
+                      <select
+                        value={qualifications[subject.key]}
+                        onChange={(e) => handleQualificationChange(subject.key, e.target.value)}
+                        className={`form-select ${qualificationErrors[subject.key] ? 'error' : ''}`}
+                      >
+                        <option value="">Select Grade</option>
+                        {gradeOptions.map(grade => (
+                          <option key={grade} value={grade}>{grade}</option>
+                        ))}
+                      </select>
+                      {qualificationErrors[subject.key] && (
+                        <span className="error-message">{qualificationErrors[subject.key]}</span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+
+                {qualificationErrors.minimumSubjects && (
+                  <div className="error-alert">
+                    {qualificationErrors.minimumSubjects}
+                  </div>
+                )}
+
+                <div className="form-actions">
+                  <button onClick={closeQualificationForm} className="btn btn-secondary">
+                    Cancel
+                  </button>
+                  <button onClick={submitCourseApplicationWithQualifications} className="btn btn-primary">
+                    Submit Application
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       <header className="dashboard-header">
         <div className="header-content">
           <h1 className="dashboard-title">Student Dashboard</h1>
@@ -361,28 +629,24 @@ const StudentDashboard = () => {
             onClick={() => setActiveTab('overview')} 
             className={`tab-button ${activeTab === 'overview' ? 'active' : ''}`}
           >
-            <span className="tab-icon"></span>
             Overview
           </button>
           <button 
             onClick={() => setActiveTab('courseApplications')}
             className={`tab-button ${activeTab === 'courseApplications' ? 'active' : ''}`}
           >
-            <span className="tab-icon"></span>
             Course Applications
           </button>
           <button 
             onClick={() => setActiveTab('jobApplications')}
             className={`tab-button ${activeTab === 'jobApplications' ? 'active' : ''}`}
           >
-            <span className="tab-icon"></span>
             Job Opportunities
           </button>
           <button 
             onClick={() => setActiveTab('myApplications')}
             className={`tab-button ${activeTab === 'myApplications' ? 'active' : ''}`}
           >
-            <span className="tab-icon"></span>
             My Applications 
             <span className="application-count">{allApplications.length}</span>
           </button>
@@ -390,14 +654,12 @@ const StudentDashboard = () => {
             onClick={() => setActiveTab('documents')}
             className={`tab-button ${activeTab === 'documents' ? 'active' : ''}`}
           >
-            <span className="tab-icon"></span>
             Documents
           </button>
           <button 
             onClick={() => setActiveTab('profile')}
             className={`tab-button ${activeTab === 'profile' ? 'active' : ''}`}
           >
-            <span className="tab-icon"></span>
             Profile
           </button>
         </div>
@@ -409,28 +671,24 @@ const StudentDashboard = () => {
           <div className="overview-tab">
             <div className="stats-grid">
               <div className="stat-card primary">
-                <div className="stat-icon"></div>
                 <div className="stat-content">
                   <h3>Total Applications</h3>
                   <p className="stat-number">{allApplications.length}</p>
                 </div>
               </div>
               <div className="stat-card success">
-                <div className="stat-icon"></div>
                 <div className="stat-content">
                   <h3>Course Applications</h3>
                   <p className="stat-number">{courseApplications.length}</p>
                 </div>
               </div>
               <div className="stat-card warning">
-                <div className="stat-icon"></div>
                 <div className="stat-content">
                   <h3>Job Applications</h3>
                   <p className="stat-number">{jobApplications.length}</p>
                 </div>
               </div>
               <div className="stat-card info">
-                <div className="stat-icon"></div>
                 <div className="stat-content">
                   <h3>Pending</h3>
                   <p className="stat-number">{pendingApplications.length}</p>
@@ -555,9 +813,9 @@ const StudentDashboard = () => {
           <section className="content-card">
             <div className="card-header">
               <h2>Apply for Courses</h2>
-              <div className="selection-counter">
-                Selected: <span className="counter">{Object.keys(applications).length}</span>/2 courses
-              </div>
+              <p className="selection-info">
+                Select a course from each institution and enter your qualifications
+              </p>
             </div>
             
             <div className="institutions-grid">
@@ -576,36 +834,28 @@ const StudentDashboard = () => {
                   
                   <div className="course-selector">
                     <select
-                      onChange={(e) => handleSelectCourse(institution.id, e.target.value)}
-                      value={applications[institution.id] || ''}
+                      onChange={(e) => {
+                        const courseId = e.target.value;
+                        if (courseId) {
+                          openQualificationForm(institution.id, courseId);
+                        }
+                      }}
                       className="course-dropdown"
                     >
-                      <option value="">Select a course</option>
+                      <option value="">Select a course to apply</option>
                       {courses
                         .filter(course => course.institution === institution.name || !course.institution)
                         .map(course => (
                           <option key={course.id} value={course.id}>
-                            {safeRender(course.name)} ({safeRender(course.code)}) - {safeRender(course.duration)}
+                            {safeRender(course.name)} - {safeRender(course.type)} 
+                            {course.requirements && ` (${getCourseRequirementsText(course)})`}
                           </option>
                         ))
                       }
                     </select>
-                    {applications[institution.id] && (
-                      <span className="selected-badge">Selected</span>
-                    )}
                   </div>
                 </div>
               ))}
-            </div>
-            
-            <div className="action-bar">
-              <button 
-                onClick={handleCourseApplication}
-                disabled={Object.keys(applications).length === 0}
-                className={`btn btn-primary ${Object.keys(applications).length === 0 ? 'disabled' : ''}`}
-              >
-                Submit Course Applications
-              </button>
             </div>
           </section>
         )}
@@ -620,7 +870,6 @@ const StudentDashboard = () => {
             
             {jobPostings.length === 0 ? (
               <div className="empty-state">
-                <div className="empty-icon"></div>
                 <h3>No Job Opportunities</h3>
                 <p>There are no job opportunities available at the moment.</p>
               </div>
@@ -699,7 +948,6 @@ const StudentDashboard = () => {
 
             {allApplications.length === 0 ? (
               <div className="empty-state">
-                <div className="empty-icon"></div>
                 <h3>No Applications Yet</h3>
                 <p>You haven't submitted any applications yet. Start by browsing courses or jobs!</p>
               </div>
@@ -717,6 +965,24 @@ const StudentDashboard = () => {
                           <div className="app-main">
                             <h4>{safeRender(app.courseName)}</h4>
                             <p className="app-institution">{safeRender(app.institutionName)}</p>
+                            
+                            {/* Display Qualifications */}
+                            {app.qualifications && (
+                              <div className="qualifications-display">
+                                <h5>Your Grades:</h5>
+                                <div className="grades-grid">
+                                  {Object.entries(app.qualifications)
+                                    .filter(([_, grade]) => grade && grade !== 'Not Taken')
+                                    .map(([subject, grade]) => (
+                                      <span key={subject} className="grade-badge">
+                                        {subject.charAt(0).toUpperCase() + subject.slice(1)}: {grade}
+                                      </span>
+                                    ))
+                                  }
+                                </div>
+                              </div>
+                            )}
+                            
                             <div className="app-meta">
                               <span className="app-date">
                                 Applied: {formatTimestamp(app.appliedAt)}
@@ -725,7 +991,7 @@ const StudentDashboard = () => {
                                 {safeRender(app.status)}
                               </span>
                             </div>
-                            {/* Display review information if available */}
+                            
                             {app.review && (
                               <div className="app-review">
                                 <small className="review-info">
@@ -733,7 +999,7 @@ const StudentDashboard = () => {
                                 </small>
                               </div>
                             )}
-                            {/* Display decision information if available */}
+                            
                             {app.decision && (
                               <div className="app-decision">
                                 <small className="decision-info">
@@ -742,6 +1008,7 @@ const StudentDashboard = () => {
                               </div>
                             )}
                           </div>
+                          
                           {app.status === 'pending' && (
                             <button 
                               onClick={() => handleWithdrawApplication(app.id)}
@@ -828,7 +1095,6 @@ const StudentDashboard = () => {
               <h4>Uploaded Documents ({documents.length})</h4>
               {documents.length === 0 ? (
                 <div className="empty-state">
-                  <div className="empty-icon"></div>
                   <h3>No Documents Uploaded</h3>
                   <p>Upload your documents to complete your profile.</p>
                 </div>
@@ -836,7 +1102,6 @@ const StudentDashboard = () => {
                 <div className="documents-grid">
                   {documents.map((doc) => (
                     <div key={doc.id} className="document-card">
-                      <div className="doc-icon"></div>
                       <div className="doc-info">
                         <div className="doc-name">{safeRender(doc.name)}</div>
                         <div className="doc-type">{safeRender(doc.type)}</div>
@@ -913,6 +1178,206 @@ const StudentDashboard = () => {
           color: #2c3e50;
         }
 
+        /* Modal Styles */
+        .modal-overlay {
+          position: fixed;
+          top: 0;
+          left: 0;
+          right: 0;
+          bottom: 0;
+          background: rgba(0, 0, 0, 0.7);
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          z-index: 1000;
+          padding: 1rem;
+        }
+
+        .modal-content {
+          background: white;
+          border-radius: 20px;
+          padding: 2rem;
+          max-width: 800px;
+          width: 100%;
+          max-height: 90vh;
+          overflow-y: auto;
+          border: 3px solid #40E0D0;
+          box-shadow: 0 10px 50px rgba(0, 0, 0, 0.3);
+        }
+
+        .modal-header {
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          margin-bottom: 1.5rem;
+          padding-bottom: 1rem;
+          border-bottom: 2px solid #FFDAB9;
+        }
+
+        .modal-header h2 {
+          margin: 0;
+          color: #2c3e50;
+          font-size: 1.8rem;
+        }
+
+        .close-button {
+          background: none;
+          border: none;
+          font-size: 2rem;
+          cursor: pointer;
+          color: #7f8c8d;
+          padding: 0;
+          width: 40px;
+          height: 40px;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          border-radius: 50%;
+          transition: all 0.3s ease;
+        }
+
+        .close-button:hover {
+          background: #f8f9fa;
+          color: #2c3e50;
+        }
+
+        .course-info {
+          background: #f8f9fa;
+          padding: 1.5rem;
+          border-radius: 15px;
+          margin-bottom: 2rem;
+          border-left: 4px solid #40E0D0;
+        }
+
+        .course-info h3 {
+          margin: 0 0 0.5rem 0;
+          color: #2c3e50;
+          font-size: 1.4rem;
+        }
+
+        .course-info p {
+          margin: 0.5rem 0;
+          color: #7f8c8d;
+        }
+
+        .qualifications-form h4 {
+          margin: 0 0 1.5rem 0;
+          color: #2c3e50;
+          font-size: 1.3rem;
+        }
+
+        .subjects-grid {
+          display: grid;
+          grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+          gap: 1rem;
+          margin-bottom: 2rem;
+        }
+
+        .form-group {
+          margin-bottom: 1rem;
+        }
+
+        .form-label {
+          display: block;
+          margin-bottom: 0.5rem;
+          font-weight: 600;
+          color: #2c3e50;
+        }
+
+        .form-select {
+          width: 100%;
+          padding: 0.75rem;
+          border: 2px solid #FFDAB9;
+          border-radius: 10px;
+          font-size: 1rem;
+          background: white;
+          transition: border-color 0.3s ease;
+        }
+
+        .form-select:focus {
+          outline: none;
+          border-color: #40E0D0;
+        }
+
+        .form-select.error {
+          border-color: #FF6B6B;
+        }
+
+        .error-message {
+          color: #FF6B6B;
+          font-size: 0.8rem;
+          margin-top: 0.25rem;
+          display: block;
+        }
+
+        .error-alert {
+          background: #F8D7DA;
+          color: #721C24;
+          padding: 1rem;
+          border-radius: 10px;
+          margin-bottom: 1rem;
+          border: 1px solid #F5C6CB;
+        }
+
+        .form-actions {
+          display: flex;
+          gap: 1rem;
+          justify-content: flex-end;
+          margin-top: 2rem;
+        }
+
+        .btn-secondary {
+          background: #6c757d;
+          color: white;
+          padding: 0.75rem 1.5rem;
+          border: none;
+          border-radius: 25px;
+          cursor: pointer;
+          transition: all 0.3s ease;
+        }
+
+        .btn-secondary:hover {
+          background: #545b62;
+          transform: translateY(-2px);
+        }
+
+        /* Qualifications Display */
+        .qualifications-display {
+          margin: 1rem 0;
+          padding: 1rem;
+          background: #f8f9fa;
+          border-radius: 10px;
+          border-left: 3px solid #40E0D0;
+        }
+
+        .qualifications-display h5 {
+          margin: 0 0 0.5rem 0;
+          color: #2c3e50;
+          font-size: 1rem;
+        }
+
+        .grades-grid {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 0.5rem;
+        }
+
+        .grade-badge {
+          background: #40E0D0;
+          color: white;
+          padding: 0.25rem 0.75rem;
+          border-radius: 15px;
+          font-size: 0.8rem;
+          font-weight: 500;
+        }
+
+        .selection-info {
+          color: #7f8c8d;
+          margin: 0;
+          font-size: 1rem;
+        }
+
+        /* Rest of the existing styles */
         .dashboard-header {
           background: rgba(255, 255, 255, 0.95);
           backdrop-filter: blur(10px);
@@ -1015,10 +1480,6 @@ const StudentDashboard = () => {
           color: white;
           border-color: #20B2AA;
           box-shadow: 0 4px 15px rgba(64, 224, 208, 0.4);
-        }
-
-        .tab-icon {
-          font-size: 1.1rem;
         }
 
         .application-count {
@@ -1125,12 +1586,6 @@ const StudentDashboard = () => {
         .stat-card.info {
           background: linear-gradient(135deg, #20B2AA, #008B8B);
           border-color: #008B8B;
-        }
-
-        .stat-icon {
-          font-size: 2.5rem;
-          margin-right: 1rem;
-          opacity: 0.9;
         }
 
         .stat-content h3 {
@@ -1385,16 +1840,6 @@ const StudentDashboard = () => {
           box-shadow: 0 4px 15px rgba(0, 0, 0, 0.1);
         }
 
-        .selection-counter {
-          font-size: 1.1rem;
-          color: #7f8c8d;
-        }
-
-        .counter {
-          font-weight: 700;
-          color: #40E0D0;
-        }
-
         .institutions-grid {
           display: grid;
           gap: 1.5rem;
@@ -1467,20 +1912,6 @@ const StudentDashboard = () => {
         .course-dropdown:focus {
           outline: none;
           border-color: #40E0D0;
-        }
-
-        .selected-badge {
-          background: #40E0D0;
-          color: white;
-          padding: 0.5rem 1rem;
-          border-radius: 20px;
-          font-size: 0.8rem;
-          font-weight: 600;
-        }
-
-        .action-bar {
-          display: flex;
-          justify-content: flex-end;
         }
 
         .job-count {
@@ -1731,12 +2162,6 @@ const StudentDashboard = () => {
           color: #7f8c8d;
         }
 
-        .empty-icon {
-          font-size: 4rem;
-          margin-bottom: 1rem;
-          opacity: 0.5;
-        }
-
         .empty-state h3 {
           margin: 0 0 1rem 0;
           color: #2c3e50;
@@ -1768,11 +2193,6 @@ const StudentDashboard = () => {
         .document-card:hover {
           border-color: #40E0D0;
           transform: translateY(-5px);
-        }
-
-        .doc-icon {
-          font-size: 2rem;
-          opacity: 0.7;
         }
 
         .doc-info {
@@ -1902,6 +2322,19 @@ const StudentDashboard = () => {
 
           .job-details {
             grid-template-columns: 1fr;
+          }
+
+          .subjects-grid {
+            grid-template-columns: 1fr;
+          }
+
+          .form-actions {
+            flex-direction: column;
+          }
+
+          .modal-content {
+            margin: 1rem;
+            padding: 1.5rem;
           }
         }
       `}</style>
